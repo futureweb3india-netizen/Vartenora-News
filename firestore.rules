@@ -1,0 +1,911 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // =========================================================================
+    // firestore.rules — VARTENORA INTEGRATED NETWORK (HARDENED & RECONCILED)
+    // =========================================================================
+    // Hardened & reconciled ruleset covering legacy newsroom + additive platform modules.
+    // Run emulator suite (requires Java) before deploying to a live Firebase project.
+    //
+    // Architecture Principles (Eight Pillars of Hardened Rules):
+    //   1. Master Gate relational sync for subcollections
+    //   2. Standalone Validation Blueprints (isValid[Entity]) with strict keys
+    //   3. Path Variable Hardening (isValidId on single-doc ops only)
+    //   4. Tiered Identity Logic (Admin/Owner vs Assignee/Contributor)
+    //   5. Total Array Guarding (bounded sizes + index-0 type check)
+    //   6. PII Isolation (/users/{uid}/private/* never public)
+    //   7. Atomicity checks (server runTransaction() for all money/points/trust)
+    //   8. Secure List Queries (resource.data bound; never blanket signed-in list)
+    //
+    // Non-Negotiable Separation:
+    //   - Performance Points, Trust Score, Earnings, and Payments are strictly
+    //     SERVER/ADMIN-SDK WRITE ONLY (`allow write: if false;` for all clients).
+    // =========================================================================
+
+    // -------------------------------------------------------------------------
+    // CORE HELPERS
+    // -------------------------------------------------------------------------
+    function isAuthenticated() {
+      return request.auth != null && request.auth.uid != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.matches('^[a-zA-Z0-9_\\-]{3,128}$');
+    }
+
+    function isSafeString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isBoundedStringArray(val, maxItems) {
+      return val is list && val.size() <= maxItems && (val.size() == 0 || val[0] is string);
+    }
+
+    function isPositiveInt(val) {
+      return val is int && val > 0;
+    }
+
+    function isNonNegInt(val) {
+      return val is int && val >= 0;
+    }
+
+    function userDocPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function userDocExists() {
+      return isAuthenticated() && exists(userDocPath(request.auth.uid));
+    }
+
+    function getUserData() {
+      return get(userDocPath(request.auth.uid)).data;
+    }
+
+    function getUserRole() {
+      return userDocExists() ? getUserData().role : '';
+    }
+
+    function getUserStatus() {
+      return userDocExists() ? getUserData().status : '';
+    }
+
+    function isActiveUser() {
+      return isAuthenticated() && userDocExists() && getUserStatus() == 'active';
+    }
+
+    function isSuperAdmin() {
+      return isActiveUser() && getUserRole() == 'super_admin';
+    }
+
+    function isAdmin() {
+      return isSuperAdmin() || (isActiveUser() && getUserRole() == 'admin');
+    }
+
+    function isEditor() {
+      return isAdmin() || (isActiveUser() && getUserRole() == 'editor');
+    }
+
+    function isCorrespondent() {
+      return isEditor() || (isActiveUser() && getUserRole() == 'correspondent');
+    }
+
+    function isReporter() {
+      return isCorrespondent() || (isActiveUser() && getUserRole() == 'reporter');
+    }
+
+    function isWithinState(stateId) {
+      return isAdmin() || (isActiveUser() && getUserData().assignedStateId == stateId);
+    }
+
+    function isWithinDistrict(stateId, districtId) {
+      return isAdmin() || (
+        isActiveUser() &&
+        getUserData().assignedStateId == stateId &&
+        (getUserRole() == 'editor' || getUserData().assignedDistrictId == districtId)
+      );
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // -------------------------------------------------------------------------
+    // ENTITY VALIDATION BLUEPRINTS (never reference `resource` inside create)
+    // -------------------------------------------------------------------------
+    function isValidUserSelfCreate(userId, data) {
+      return data.keys().hasAll(['uid', 'name', 'email', 'role', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'uid', 'name', 'email', 'photoURL', 'phone', 'role', 'status',
+          'emailVerified', 'bio', 'designation', 'assignedCountryId',
+          'assignedStateId', 'assignedDistrictId', 'assignedTalukaId',
+          'assignedDivisionId', 'assignedBlockId', 'assignedWardId',
+          'assignedVillageId', 'assignedCategories', 'memberTracks',
+          'primaryAuthMethod', 'linkedProviders', 'schemaVersion',
+          'lastLoginAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.uid == userId &&
+        data.uid == request.auth.uid &&
+        data.role == 'user' &&
+        data.status in ['active', 'inactive'] &&
+        isSafeString(data.name, 1, 150) &&
+        isSafeString(data.email, 3, 254);
+    }
+
+    function isValidCommentCreate(data) {
+      return data.keys().hasAll(['articleId', 'userId', 'content', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['articleId', 'userId', 'authorName', 'content', 'status', 'likes', 'reportsCount', 'createdAt', 'updatedAt']) &&
+        isValidId(data.articleId) &&
+        data.userId == request.auth.uid &&
+        isSafeString(data.content, 1, 2000) &&
+        data.status == 'pending';
+    }
+
+    function isValidVacancyApplicationCreate(data) {
+      return data.keys().hasAll(['slotId', 'applicantUserId', 'applicantName', 'stateId', 'experienceSummary', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'slotId', 'applicantUserId', 'applicantName', 'stateId', 'divisionId',
+          'districtId', 'talukaId', 'cityId', 'wardId', 'villageId',
+          'resumeStoragePath', 'experienceSummary', 'status',
+          'currentApproverRole', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.slotId) &&
+        data.applicantUserId == request.auth.uid &&
+        isSafeString(data.applicantName, 2, 150) &&
+        isSafeString(data.stateId, 2, 128) &&
+        isSafeString(data.experienceSummary, 10, 2000) &&
+        data.status == 'submitted';
+    }
+
+    function isValidVigyapanCampaignCreate(data) {
+      return data.keys().hasAll(['advertiserName', 'submittedByUid', 'adType', 'geoLevel', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'advertiserName', 'submittedByUid', 'adType', 'category', 'geoLevel',
+          'stateId', 'districtId', 'talukaId', 'cityId', 'villageId',
+          'rateCardId', 'creativeStoragePath', 'targetUrl', 'title',
+          'description', 'startDate', 'endDate', 'durationDays',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.submittedByUid == request.auth.uid &&
+        isSafeString(data.advertiserName, 2, 200) &&
+        data.adType in ['text', 'image_text', 'video_text'] &&
+        data.geoLevel in ['national', 'state', 'division', 'district', 'taluka', 'city', 'ward', 'village'] &&
+        data.status in ['draft', 'submitted'];
+    }
+
+    function isValidCivicIssueCreate(data) {
+      return data.keys().hasAll(['reporterUid', 'title', 'description', 'category', 'stateId', 'status', 'createdAt']) &&
+        data.keys().hasOnly([
+          'reporterUid', 'title', 'description', 'category', 'stateId',
+          'districtId', 'talukaId', 'cityId', 'wardId', 'villageId',
+          'mediaPaths', 'status', 'votesCount', 'createdAt', 'updatedAt'
+        ]) &&
+        data.reporterUid == request.auth.uid &&
+        isSafeString(data.title, 4, 200) &&
+        isSafeString(data.description, 10, 3000) &&
+        isSafeString(data.stateId, 2, 128) &&
+        data.status == 'submitted' &&
+        (!('mediaPaths' in data) || isBoundedStringArray(data.mediaPaths, 5));
+    }
+
+    function isValidFreelanceGigCreate(data) {
+      return data.keys().hasAll(['clientUid', 'title', 'description', 'category', 'budgetType', 'budgetMinPaise', 'budgetMaxPaise', 'geoScope', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'clientUid', 'title', 'description', 'category', 'requiredSkills',
+          'budgetType', 'budgetMinPaise', 'budgetMaxPaise', 'geoScope',
+          'stateId', 'districtId', 'deadlineAt', 'status', 'proposalCount',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.clientUid == request.auth.uid &&
+        isSafeString(data.title, 5, 200) &&
+        isSafeString(data.description, 20, 5000) &&
+        data.budgetType in ['fixed', 'milestone'] &&
+        isPositiveInt(data.budgetMinPaise) &&
+        isPositiveInt(data.budgetMaxPaise) &&
+        data.budgetMaxPaise >= data.budgetMinPaise &&
+        data.geoScope in ['remote', 'state', 'district', 'local'] &&
+        data.status in ['draft', 'open'] &&
+        (!('requiredSkills' in data) || isBoundedStringArray(data.requiredSkills, 15)) &&
+        (!('proposalCount' in data) || data.proposalCount == 0);
+    }
+
+    function isValidFreelanceProposalCreate(data) {
+      return data.keys().hasAll(['gigId', 'freelancerUid', 'coverLetter', 'quotedAmountPaise', 'estimatedDays', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'gigId', 'freelancerUid', 'coverLetter', 'quotedAmountPaise',
+          'estimatedDays', 'proposedMilestones', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.gigId) &&
+        data.freelancerUid == request.auth.uid &&
+        isSafeString(data.coverLetter, 10, 3000) &&
+        isPositiveInt(data.quotedAmountPaise) &&
+        isPositiveInt(data.estimatedDays) &&
+        data.estimatedDays <= 365 &&
+        data.status == 'submitted';
+    }
+
+    function isValidBusinessProfileCreate(data) {
+      return data.keys().hasAll(['ownerUid', 'businessName', 'businessType', 'category', 'stateId', 'verificationStatus', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'ownerUid', 'slug', 'businessName', 'businessType', 'category',
+          'description', 'stateId', 'divisionId', 'districtId', 'talukaId',
+          'cityId', 'wardId', 'villageId', 'addressPublic', 'contactPublicPhone',
+          'websiteUrl', 'logoStoragePath', 'coverStoragePath', 'galleryPaths',
+          'verificationStatus', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerUid == request.auth.uid &&
+        isSafeString(data.businessName, 2, 200) &&
+        data.businessType in ['shop', 'service', 'startup', 'msme', 'ngo', 'farmer_producer', 'fpo', 'education'] &&
+        data.verificationStatus == 'unverified' &&
+        data.status in ['draft', 'active'] &&
+        (!('galleryPaths' in data) || isBoundedStringArray(data.galleryPaths, 10));
+    }
+
+    function isValidBusinessInquiryCreate(data) {
+      return data.keys().hasAll(['bizId', 'bizOwnerUid', 'senderUid', 'message', 'status', 'createdAt']) &&
+        data.keys().hasOnly(['bizId', 'bizOwnerUid', 'senderUid', 'message', 'phoneShared', 'status', 'createdAt']) &&
+        isValidId(data.bizId) &&
+        data.senderUid == request.auth.uid &&
+        isSafeString(data.message, 5, 2000) &&
+        data.status == 'new';
+    }
+
+    function isValidBusinessReviewCreate(data) {
+      return data.keys().hasAll(['bizId', 'reviewerUid', 'rating', 'comment', 'status', 'createdAt']) &&
+        data.keys().hasOnly(['bizId', 'reviewerUid', 'rating', 'comment', 'status', 'createdAt']) &&
+        isValidId(data.bizId) &&
+        data.reviewerUid == request.auth.uid &&
+        data.rating is int && data.rating >= 1 && data.rating <= 5 &&
+        isSafeString(data.comment, 3, 1500) &&
+        data.status == 'published';
+    }
+
+    // =========================================================================
+    // 1. USERS & PII ISOLATION
+    // =========================================================================
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(userId) && isValidUserSelfCreate(userId, incoming());
+
+      // Positive allowlist fixes Phase 1 finding #4 (prevents deleting assigned*/role fields)
+      allow update: if isValidId(userId) && (
+        (
+          isOwner(userId) &&
+          isActiveUser() &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'photoURL', 'phone', 'bio', 'designation', 'updatedAt', 'lastLoginAt'
+          ]) &&
+          isSafeString(incoming().name, 1, 150)
+        ) || (
+          isAdmin() &&
+          !(existing().role in ['super_admin', 'admin']) &&
+          incoming().role == existing().role &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'photoURL', 'phone', 'bio', 'designation', 'status',
+            'assignedCountryId', 'assignedStateId', 'assignedDistrictId',
+            'assignedTalukaId', 'assignedDivisionId', 'assignedBlockId',
+            'assignedWardId', 'assignedVillageId', 'assignedCategories', 'updatedAt'
+          ]) &&
+          incoming().status in ['active', 'inactive', 'suspended']
+        ) || (
+          isSuperAdmin()
+        )
+      );
+
+      allow delete: if isValidId(userId) && isSuperAdmin() && !isOwner(userId);
+
+      // Public non-PII card
+      match /public/{docId} {
+        allow get: if isValidId(docId);
+        allow list: if true;
+        allow create: if isOwner(userId) && isActiveUser() && !('verifiedBadges' in incoming());
+        allow update: if isOwner(userId) && isActiveUser() &&
+          !incoming().diff(existing()).affectedKeys().hasAny(['verifiedBadges']);
+        allow delete: if isSuperAdmin();
+      }
+
+      // Strictly private PII subcollections (contact, kyc, payout_profile)
+      match /private/{docId} {
+        allow get: if isOwner(userId) || isAdmin();
+        allow list: if isOwner(userId) || isAdmin();
+        allow create: if isOwner(userId) && isActiveUser() && docId in ['contact', 'kyc', 'payout_profile'];
+        allow update: if (
+          (isOwner(userId) && isActiveUser() && docId == 'contact') ||
+          (isOwner(userId) && isActiveUser() && docId == 'kyc' && existing().status in ['rejected', 'none']) ||
+          (isAdmin() && docId == 'kyc')
+        );
+        allow delete: if false; // Never erase audit/KYC history from client
+      }
+    }
+
+    // Separated Multi-Role Authorization Registry (17 roles + regional scopes)
+    // Client writes strictly forbidden — grant/revoke/audit happen ONLY server-side!
+    match /user_roles/{roleAssignmentId} {
+      allow get: if isValidId(roleAssignmentId) && (
+        isOwner(existing().userId) || isAdmin()
+      );
+      allow list: if isAdmin() || (
+        isActiveUser() && resource.data.userId == request.auth.uid
+      );
+      allow create, update, delete: if false;
+    }
+
+    // =========================================================================
+    // 2. CORE NEWSROOM COLLECTIONS (PRESERVED + HARDENED)
+    // =========================================================================
+    match /news/{articleId} {
+      allow get: if isValidId(articleId) && (
+        existing().status == 'published' ||
+        isEditor() ||
+        (isReporter() && existing().authorId == request.auth.uid)
+      );
+      allow list: if resource.data.status == 'published' || isEditor() ||
+        (isReporter() && resource.data.authorId == request.auth.uid);
+
+      allow create: if isValidId(articleId) && isReporter() &&
+        incoming().authorId == request.auth.uid &&
+        incoming().status in ['draft', 'pending'] &&
+        isSafeString(incoming().title, 3, 250);
+
+      // Fixes Phase 1 finding #1: public arbitrary counter resets are BLOCKED.
+      // Engagement counters (`views`, `likes`, `commentsCount`) update server-side only.
+      allow update: if isValidId(articleId) && (
+        isEditor() ||
+        (
+          isReporter() &&
+          existing().authorId == request.auth.uid &&
+          existing().status in ['draft', 'rejected'] &&
+          incoming().status in ['draft', 'pending'] &&
+          incoming().authorId == existing().authorId
+        )
+      );
+
+      allow delete: if isValidId(articleId) && isAdmin();
+    }
+
+    match /categories/{categoryId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /subcategories/{subcategoryId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /countries/{docId} { allow read: if true; allow write: if isAdmin(); }
+    match /states/{docId} { allow read: if true; allow write: if isAdmin(); }
+    match /divisions/{docId} { allow read: if true; allow write: if isAdmin(); }
+    match /districts/{docId} { allow read: if true; allow write: if isAdmin(); }
+    match /talukas/{docId} { allow read: if true; allow write: if isAdmin(); }
+    match /cities/{docId} { allow read: if true; allow write: if isAdmin(); }
+    match /wards/{docId} { allow read: if true; allow write: if isAdmin(); }
+    match /villages/{docId} { allow read: if true; allow write: if isAdmin(); }
+
+    // Fixes Phase 1 finding #2: Guest unauthenticated comment spam BLOCKED
+    match /comments/{commentId} {
+      allow get: if isValidId(commentId) && (existing().status == 'approved' || isEditor() || isOwner(existing().userId));
+      allow list: if resource.data.status == 'approved' || isEditor() ||
+        (isAuthenticated() && resource.data.userId == request.auth.uid);
+
+      allow create: if isValidId(commentId) && isActiveUser() && isValidCommentCreate(incoming());
+      allow update: if isValidId(commentId) && isEditor();
+      allow delete: if isValidId(commentId) && (isEditor() || isOwner(existing().userId));
+    }
+
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && isActiveUser() && (
+        existing().targetUserId == request.auth.uid ||
+        existing().target == 'all' ||
+        isAdmin()
+      );
+      allow list: if isActiveUser() && (
+        resource.data.targetUserId == request.auth.uid ||
+        resource.data.target == 'all' ||
+        isAdmin()
+      );
+      allow create, delete: if isAdmin();
+      allow update: if isValidId(notificationId) && isActiveUser() &&
+        existing().targetUserId == request.auth.uid &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['isRead']);
+    }
+
+    match /assignments/{assignmentId} {
+      allow get: if isValidId(assignmentId) && (isEditor() || isOwner(existing().assignedToUserId));
+      allow list: if isEditor() || (isReporter() && resource.data.assignedToUserId == request.auth.uid);
+      allow create, delete: if isEditor();
+      allow update: if isValidId(assignmentId) && (
+        isEditor() ||
+        (
+          isReporter() &&
+          existing().assignedToUserId == request.auth.uid &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'submittedArticleId', 'notes', 'updatedAt'])
+        )
+      );
+    }
+
+    // Legacy advertisements (preserved; impression/click tampering blocked)
+    match /advertisements/{adId} {
+      allow get: if isValidId(adId) && (existing().status == 'active' || isAdmin());
+      allow list: if resource.data.status == 'active' || isAdmin();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /settings/{settingDoc} {
+      allow get: if settingDoc in ['general', 'seo', 'social', 'contact'] || isAdmin();
+      allow list: if isAdmin();
+      allow write: if settingDoc == 'security' ? isSuperAdmin() : isAdmin();
+    }
+
+    // Canonical immutable activity logs (server/admin create only; zero update/delete)
+    match /activity_logs/{logId} {
+      allow read: if isAdmin();
+      allow create, update, delete: if false; // Server/Admin SDK only
+    }
+
+    // Deprecated alias kept strictly read-only for backward safety
+    match /activityLogs/{logId} {
+      allow read: if isSuperAdmin();
+      allow write: if false;
+    }
+
+    // =========================================================================
+    // 3. PERFORMANCE, TRUST, LEADERBOARD & REWARDS (ALL SERVER-WRITE ONLY)
+    // =========================================================================
+    match /performance_point_rules/{ruleId} {
+      allow read: if isActiveUser();
+      allow write: if false; // Admin API only
+    }
+
+    match /performance_point_transactions/{txId} {
+      allow get: if isValidId(txId) && (isOwner(existing().user_id) || isAdmin());
+      allow list: if isAdmin() || (isActiveUser() && resource.data.user_id == request.auth.uid);
+      allow write: if false;
+    }
+
+    match /performance_tx_locks/{lockKey} {
+      allow read, write: if false; // Strictly server internal
+    }
+
+    match /user_performance_summaries/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow write: if false;
+    }
+
+    match /trust_score_records/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow write: if false;
+    }
+
+    match /trust_score_history/{historyId} {
+      allow get: if isValidId(historyId) && (isOwner(existing().user_id) || isAdmin());
+      allow list: if isAdmin() || (isActiveUser() && resource.data.user_id == request.auth.uid);
+      allow write: if false;
+    }
+
+    match /leaderboard_periods/{periodId} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    match /leaderboard_entries/{entryId} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    match /reward_definitions/{rewardId} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    match /reward_allocations/{allocationId} {
+      allow get: if isValidId(allocationId) && (isOwner(existing().user_id) || isAdmin());
+      allow list: if isAdmin() || (isActiveUser() && resource.data.user_id == request.auth.uid);
+      allow write: if false;
+    }
+
+    match /performance_disputes/{disputeId} {
+      allow get: if isValidId(disputeId) && (isOwner(existing().user_id) || isAdmin());
+      allow list: if isAdmin() || (isActiveUser() && resource.data.user_id == request.auth.uid);
+      allow create: if isValidId(disputeId) && isActiveUser() &&
+        incoming().user_id == request.auth.uid &&
+        incoming().status == 'open' &&
+        isSafeString(incoming().dispute_reason, 5, 2000);
+      allow update, delete: if false; // Resolution strictly server-side
+    }
+
+    // Fixes Phase 1 finding #3: active users can NO longer forge audit logs
+    match /performance_audit_logs/{logId} {
+      allow get: if isValidId(logId) && (isAdmin() || isOwner(existing().affected_user_id));
+      allow list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    match /performance_migrations/{migrationId} {
+      allow read: if isSuperAdmin();
+      allow write: if false;
+    }
+
+    match /system_audit_logs/{logId} {
+      allow read: if isSuperAdmin();
+      allow write: if false;
+    }
+
+    // =========================================================================
+    // 4. SEPARATED MONETARY, EARNINGS & PAYMENT LEDGERS (100% SERVER-WRITE ONLY)
+    //    NO escrow or stored-value wallet enabled without legal & provider approval.
+    // =========================================================================
+    match /earning_wallets/{userId} {
+      allow read, write: if false; // Disabled: no escrow/stored-value wallet
+    }
+
+    match /earnings_records/{recordId} {
+      allow get: if isValidId(recordId) && (isOwner(existing().payeeUid) || isAdmin());
+      allow list: if isAdmin() || (isActiveUser() && resource.data.payeeUid == request.auth.uid);
+      allow write: if false; // Server-controlled append/transition only
+    }
+
+    match /earnings_transactions/{txId} {
+      allow get: if isValidId(txId) && (isOwner(existing().payeeUid) || isAdmin());
+      allow list: if isAdmin() || (isActiveUser() && resource.data.payeeUid == request.auth.uid);
+      allow create, update, delete: if false; // Strictly immutable append-only via server
+    }
+
+    match /earnings_disputes/{disputeId} {
+      allow get: if isValidId(disputeId) && (isOwner(existing().payeeUid) || isAdmin());
+      allow list: if isAdmin() || (isActiveUser() && resource.data.payeeUid == request.auth.uid);
+      allow write: if false; // Server-controlled dispute workflow
+    }
+
+    match /earnings_audit_logs/{logId} {
+      allow get, list: if isAdmin();
+      allow create, update, delete: if false; // Immutable audit trail
+    }
+
+    match /earning_ledgers/{entryId} {
+      allow get: if isValidId(entryId) && (isOwner(existing().userId) || isAdmin());
+      allow list: if isAdmin() || (isActiveUser() && resource.data.userId == request.auth.uid);
+      allow write: if false;
+    }
+
+    match /payment_records/{paymentId} {
+      allow get: if isValidId(paymentId) && (
+        isOwner(existing().payerUid) ||
+        ('payeeUid' in existing() && isOwner(existing().payeeUid)) ||
+        isAdmin()
+      );
+      allow list: if isAdmin() || (isActiveUser() && resource.data.payerUid == request.auth.uid);
+      allow write: if false;
+    }
+
+    match /payout_requests/{payoutId} {
+      allow get: if isValidId(payoutId) && (isOwner(existing().userId) || isAdmin());
+      allow list: if isAdmin() || (isActiveUser() && resource.data.userId == request.auth.uid);
+      allow write: if false; // Created via server API after KYC & balance transaction check
+    }
+
+    match /tax_invoices/{invoiceId} {
+      allow get: if isValidId(invoiceId) && (isOwner(existing().partyUid) || isAdmin());
+      allow list: if isAdmin() || (isActiveUser() && resource.data.partyUid == request.auth.uid);
+      allow write: if false;
+    }
+
+    match /ledger_tx_locks/{lockKey} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // 5. UNIFIED PHASE 3 MODULES (DIRECTORY, VIGYAPAN, CAREERS, CIVIC, PRESS ID)
+    // =========================================================================
+    match /directory_slots/{slotId} {
+      allow get: if isValidId(slotId);
+      allow list: if true;
+      allow write: if isAdmin();
+    }
+
+    match /vacancy_applications/{appId} {
+      allow get: if isValidId(appId) && (
+        isOwner(existing().applicantUserId) ||
+        isAdmin() ||
+        (isReporter() && isWithinDistrict(existing().stateId, existing().districtId))
+      );
+      allow list: if isAdmin() ||
+        (isActiveUser() && resource.data.applicantUserId == request.auth.uid) ||
+        (isEditor() && resource.data.stateId == getUserData().assignedStateId);
+
+      allow create: if isValidId(appId) && isActiveUser() && isValidVacancyApplicationCreate(incoming());
+      allow update: if isValidId(appId) && (
+        isAdmin() ||
+        (isOwner(existing().applicantUserId) && existing().status == 'submitted' && incoming().status == 'withdrawn' &&
+         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+      );
+      allow delete: if false;
+
+      // Master Gate: approval review subcollection tied to parent doc
+      match /reviews/{reviewId} {
+        allow read: if isValidId(reviewId) && (
+          isAdmin() ||
+          get(/databases/$(database)/documents/vacancy_applications/$(appId)).data.applicantUserId == request.auth.uid
+        );
+        allow create: if isValidId(reviewId) && isReporter() &&
+          incoming().reviewerUid == request.auth.uid &&
+          isWithinState(get(/databases/$(database)/documents/vacancy_applications/$(appId)).data.stateId);
+        allow update, delete: if false;
+      }
+    }
+
+    match /vigyapan_rate_cards/{cardId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /vigyapan_campaigns/{campaignId} {
+      allow get: if isValidId(campaignId) && (
+        existing().status == 'live' ||
+        isOwner(existing().submittedByUid) ||
+        isAdmin() ||
+        (isEditor() && isWithinState(existing().stateId))
+      );
+      allow list: if resource.data.status == 'live' ||
+        isAdmin() ||
+        (isActiveUser() && resource.data.submittedByUid == request.auth.uid);
+
+      allow create: if isValidId(campaignId) && isActiveUser() && isValidVigyapanCampaignCreate(incoming());
+      allow update: if isValidId(campaignId) && (
+        (isOwner(existing().submittedByUid) && existing().status == 'draft' &&
+         incoming().diff(existing()).affectedKeys().hasOnly(['advertiserName', 'title', 'description', 'creativeStoragePath', 'targetUrl', 'startDate', 'endDate', 'durationDays', 'status', 'updatedAt']) &&
+         incoming().status in ['draft', 'submitted']) ||
+        (isAdmin() && !incoming().diff(existing()).affectedKeys().hasAny(['paymentRecordId', 'earningLedgerId', 'quotedAmountInr', 'gstAmountInr', 'totalAmountInr']))
+      );
+      allow delete: if false;
+    }
+
+    match /career_jobs/{jobId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /career_applications/{appId} {
+      allow read: if isAdmin();
+      allow write: if false; // Submitted via rate-limited Express API
+    }
+
+    match /civic_issues/{issueId} {
+      allow get: if isValidId(issueId) && (existing().status != 'rejected' || isOwner(existing().reporterUid) || isEditor());
+      allow list: if resource.data.status != 'rejected' || isEditor() ||
+        (isActiveUser() && resource.data.reporterUid == request.auth.uid);
+      allow create: if isValidId(issueId) && isActiveUser() && isValidCivicIssueCreate(incoming());
+      allow update: if isValidId(issueId) && isEditor();
+      allow delete: if isValidId(issueId) && isAdmin();
+    }
+
+    match /press_id_records/{pressId} {
+      allow get: if isValidId(pressId) && (isOwner(existing().userId) || isAdmin());
+      allow list: if isAdmin();
+      allow write: if false; // Issued & revoked strictly server-side
+    }
+
+    match /portal_broadcasts/{broadcastId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // =========================================================================
+    // 6. PHASE 4 — FREELANCE MARKETPLACE
+    // =========================================================================
+    match /freelance_profiles/{userId} {
+      allow get: if isValidId(userId);
+      allow list: if true;
+      allow create: if isValidId(userId) && isOwner(userId) && isActiveUser() &&
+        incoming().userId == userId &&
+        (!('kycBadge' in incoming()) || incoming().kycBadge == 'none') &&
+        (!('completedGigsCount' in incoming()) || incoming().completedGigsCount == 0);
+      allow update: if isValidId(userId) && isOwner(userId) && isActiveUser() &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'headline', 'bio', 'skills', 'hourlyRatePaise', 'languages',
+          'stateId', 'districtId', 'portfolioLinks', 'availability', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    match /freelance_gigs/{gigId} {
+      allow get: if isValidId(gigId) && (existing().status == 'open' || isOwner(existing().clientUid) || isAdmin());
+      allow list: if resource.data.status == 'open' || isAdmin() ||
+        (isActiveUser() && resource.data.clientUid == request.auth.uid);
+      allow create: if isValidId(gigId) && isActiveUser() && isValidFreelanceGigCreate(incoming());
+      allow update: if isValidId(gigId) && (
+        (isOwner(existing().clientUid) && existing().status in ['draft', 'open'] &&
+         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'requiredSkills', 'budgetMinPaise', 'budgetMaxPaise', 'deadlineAt', 'status', 'updatedAt']) &&
+         incoming().status in ['draft', 'open', 'cancelled']) ||
+        isAdmin()
+      );
+      allow delete: if false;
+    }
+
+    match /freelance_proposals/{proposalId} {
+      allow get: if isValidId(proposalId) && (
+        isOwner(existing().freelancerUid) ||
+        get(/databases/$(database)/documents/freelance_gigs/$(existing().gigId)).data.clientUid == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isAdmin() || (isActiveUser() && resource.data.freelancerUid == request.auth.uid);
+      allow create: if isValidId(proposalId) && isActiveUser() && isValidFreelanceProposalCreate(incoming());
+      allow update: if isValidId(proposalId) && isOwner(existing().freelancerUid) &&
+        existing().status == 'submitted' &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+        incoming().status == 'withdrawn';
+      allow delete: if false;
+    }
+
+    match /freelance_contracts/{contractId} {
+      allow get: if isValidId(contractId) && (
+        isOwner(existing().clientUid) ||
+        isOwner(existing().freelancerUid) ||
+        isAdmin()
+      );
+      allow list: if isAdmin() ||
+        (isActiveUser() && (resource.data.clientUid == request.auth.uid || resource.data.freelancerUid == request.auth.uid));
+      allow write: if false; // Created & transitioned strictly server-side with escrow checks
+
+      // Master Gate: milestones readable only by contract parties or Admin
+      match /milestones/{milestoneId} {
+        allow read: if isValidId(milestoneId) && (
+          isAdmin() ||
+          get(/databases/$(database)/documents/freelance_contracts/$(contractId)).data.clientUid == request.auth.uid ||
+          get(/databases/$(database)/documents/freelance_contracts/$(contractId)).data.freelancerUid == request.auth.uid
+        );
+        allow write: if false; // Releases strictly via server transaction
+      }
+    }
+
+    match /freelance_disputes/{disputeId} {
+      allow get: if isValidId(disputeId) && (isOwner(existing().raisedByUid) || isAdmin());
+      allow list: if isAdmin() || (isActiveUser() && resource.data.raisedByUid == request.auth.uid);
+      allow create: if isValidId(disputeId) && isActiveUser() &&
+        incoming().raisedByUid == request.auth.uid &&
+        incoming().status == 'open';
+      allow update, delete: if false;
+    }
+
+    // =========================================================================
+    // 7. PHASE 5 — VERIFIED BUSINESS DIRECTORY
+    // =========================================================================
+    match /business_profiles/{bizId} {
+      allow get: if isValidId(bizId) && (existing().status == 'active' || isOwner(existing().ownerUid) || isAdmin());
+      allow list: if resource.data.status == 'active' || isAdmin() ||
+        (isActiveUser() && resource.data.ownerUid == request.auth.uid);
+      allow create: if isValidId(bizId) && isActiveUser() && isValidBusinessProfileCreate(incoming());
+      allow update: if isValidId(bizId) && (
+        (isOwner(existing().ownerUid) &&
+         incoming().diff(existing()).affectedKeys().hasOnly([
+           'businessName', 'category', 'description', 'addressPublic',
+           'contactPublicPhone', 'websiteUrl', 'logoStoragePath',
+           'coverStoragePath', 'galleryPaths', 'status', 'updatedAt'
+         ]) &&
+         incoming().status in ['draft', 'active', 'hidden']) ||
+        isAdmin()
+      );
+      allow delete: if false;
+
+      match /services/{serviceId} {
+        allow read: if get(/databases/$(database)/documents/business_profiles/$(bizId)).data.status == 'active' ||
+          get(/databases/$(database)/documents/business_profiles/$(bizId)).data.ownerUid == request.auth.uid ||
+          isAdmin();
+        allow write: if isValidId(serviceId) && isActiveUser() &&
+          get(/databases/$(database)/documents/business_profiles/$(bizId)).data.ownerUid == request.auth.uid;
+      }
+    }
+
+    match /business_inquiries/{inqId} {
+      allow get: if isValidId(inqId) && (
+        isOwner(existing().senderUid) || isOwner(existing().bizOwnerUid) || isAdmin()
+      );
+      allow list: if isAdmin() || (
+        isActiveUser() && (resource.data.senderUid == request.auth.uid || resource.data.bizOwnerUid == request.auth.uid)
+      );
+      allow create: if isValidId(inqId) && isActiveUser() && isValidBusinessInquiryCreate(incoming());
+      allow update: if isValidId(inqId) && isOwner(existing().bizOwnerUid) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+      allow delete: if false;
+    }
+
+    match /business_reviews/{reviewId} {
+      allow get: if isValidId(reviewId) && (existing().status == 'published' || isAdmin());
+      allow list: if resource.data.status == 'published' || isAdmin();
+      allow create: if isValidId(reviewId) && isActiveUser() && isValidBusinessReviewCreate(incoming());
+      allow update: if isValidId(reviewId) && isAdmin();
+      allow delete: if false;
+    }
+
+    match /business_verification_requests/{reqId} {
+      allow get: if isValidId(reqId) && (isOwner(existing().ownerUid) || isAdmin());
+      allow list: if isAdmin() || (isActiveUser() && resource.data.ownerUid == request.auth.uid);
+      allow create: if isValidId(reqId) && isActiveUser() &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().status == 'pending';
+      allow update, delete: if false; // Admin review API only
+    }
+
+    // =========================================================================
+    // 8. PHASE 6 — SKILLS, TRAINING & CERTIFICATES
+    // =========================================================================
+    match /skill_courses/{courseId} {
+      allow get: if isValidId(courseId) && (existing().status == 'published' || isOwner(existing().instructorUid) || isAdmin());
+      allow list: if resource.data.status == 'published' || isAdmin() ||
+        (isActiveUser() && resource.data.instructorUid == request.auth.uid);
+      allow create, update: if isValidId(courseId) && isAdmin();
+      allow delete: if false;
+
+      match /modules/{moduleId} {
+        allow get: if isValidId(moduleId) && (
+          existing().isPreviewFree == true ||
+          isAdmin() ||
+          get(/databases/$(database)/documents/skill_courses/$(courseId)).data.instructorUid == request.auth.uid ||
+          (isActiveUser() && exists(/databases/$(database)/documents/skill_enrollments/$(courseId + '_' + request.auth.uid)))
+        );
+        allow list: if isAdmin() ||
+          (isActiveUser() && exists(/databases/$(database)/documents/skill_enrollments/$(courseId + '_' + request.auth.uid)));
+        allow write: if isAdmin();
+      }
+    }
+
+    match /skill_enrollments/{enrollmentId} {
+      allow get: if isValidId(enrollmentId) && (isOwner(existing().userId) || isAdmin());
+      allow list: if isAdmin() || (isActiveUser() && resource.data.userId == request.auth.uid);
+      allow write: if false; // Created & progressed strictly via verified API
+    }
+
+    match /skill_certificates/{certId} {
+      allow read: if false; // Public verification goes via minimal-field API (zero PII leak)
+      allow write: if false; // Issued strictly server-side
+    }
+
+    // =========================================================================
+    // 9. MESSAGING THREADS (MASTER GATE SUBCOLLECTION PATTERN)
+    // =========================================================================
+    match /message_threads/{threadId} {
+      allow get: if isValidId(threadId) && isActiveUser() &&
+        exists(/databases/$(database)/documents/message_threads/$(threadId)/members/$(request.auth.uid));
+      allow list: if isAdmin();
+      allow write: if false;
+
+      match /members/{memberUid} {
+        allow read: if isOwner(memberUid) || isAdmin();
+        allow write: if false;
+      }
+
+      match /messages/{msgId} {
+        allow read: if isActiveUser() &&
+          exists(/databases/$(database)/documents/message_threads/$(threadId)/members/$(request.auth.uid));
+        allow create: if isValidId(msgId) && isActiveUser() &&
+          exists(/databases/$(database)/documents/message_threads/$(threadId)/members/$(request.auth.uid)) &&
+          incoming().senderUid == request.auth.uid &&
+          isSafeString(incoming().body, 1, 2000);
+        allow update, delete: if false;
+      }
+    }
+
+    // =========================================================================
+    // DEFAULT DENY ALL UNMATCHED PATHS
+    // =========================================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -1,0 +1,231 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    // =========================================================================
+    // storage.rules — VARTENORA INTEGRATED NETWORK (HARDENED & RECONCILED)
+    // =========================================================================
+    // Preserves legacy portal media paths while adding strict ownership, MIME,
+    // size validation, Vigyapan 3-tier media, Business, Courses, and Private KYC
+    // / Resume / Contract / Invoice / Certificate isolation.
+    // Run emulator suite (requires Java) before deploying to live Firebase.
+    // =========================================================================
+
+    function isAuthenticated() {
+      return request.auth != null && request.auth.uid != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function userDocExists() {
+      return isAuthenticated() &&
+        firestore.exists(/databases/(default)/documents/users/$(request.auth.uid));
+    }
+
+    function getUserData() {
+      return firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function getUserRole() {
+      return userDocExists() ? getUserData().role : '';
+    }
+
+    function getUserStatus() {
+      return userDocExists() ? getUserData().status : '';
+    }
+
+    function isActiveUser() {
+      return isAuthenticated() && userDocExists() && getUserStatus() == 'active';
+    }
+
+    function isSuperAdmin() {
+      return isActiveUser() && getUserRole() == 'super_admin';
+    }
+
+    function isAdmin() {
+      return isSuperAdmin() || (isActiveUser() && getUserRole() == 'admin');
+    }
+
+    function isEditor() {
+      return isAdmin() || (isActiveUser() && getUserRole() == 'editor');
+    }
+
+    function isCorrespondent() {
+      return isEditor() || (isActiveUser() && getUserRole() == 'correspondent');
+    }
+
+    function isReporter() {
+      return isCorrespondent() || (isActiveUser() && getUserRole() == 'reporter');
+    }
+
+    function isImage() {
+      return request.resource.contentType.matches('image/(jpeg|jpg|png|webp)');
+    }
+
+    function isPdf() {
+      return request.resource.contentType == 'application/pdf';
+    }
+
+    function isVideoMp4() {
+      return request.resource.contentType == 'video/mp4';
+    }
+
+    function maxBytes(mb) {
+      return request.resource.size > 0 && request.resource.size <= mb * 1024 * 1024;
+    }
+
+    function isAttributedToCaller() {
+      return request.resource.metadata != null &&
+        request.resource.metadata.uploaderUid == request.auth.uid;
+    }
+
+    function isFileOwner() {
+      return isAuthenticated() &&
+        resource != null &&
+        resource.metadata != null &&
+        resource.metadata.uploaderUid == request.auth.uid;
+    }
+
+    // -------------------------------------------------------------------------
+    // 1. PUBLIC MEDIA PATHS (strict MIME + size + ownership; NO SVG/HTML/JS)
+    // -------------------------------------------------------------------------
+
+    // Legacy direct profile upload path preserved with ownership metadata check
+    match /media/profiles/{fileName} {
+      allow read: if true;
+      allow create: if (isActiveUser() && isImage() && maxBytes(5) && isAttributedToCaller()) ||
+        (isAdmin() && isImage() && maxBytes(5));
+      allow update: if (isFileOwner() && isActiveUser() && isImage() && maxBytes(5) && isAttributedToCaller()) ||
+        (isAdmin() && isImage() && maxBytes(5));
+      allow delete: if isFileOwner() || isAdmin();
+    }
+
+    match /media/profiles/{userId}/{allPaths=**} {
+      allow read: if true;
+      allow create, update: if (isOwner(userId) && isActiveUser() && isImage() && maxBytes(5)) ||
+        (isAdmin() && isImage() && maxBytes(5));
+      allow delete: if isOwner(userId) || isAdmin();
+    }
+
+    match /media/news/{allPaths=**} {
+      allow read: if true;
+      allow create: if (isReporter() && isImage() && maxBytes(10) && isAttributedToCaller()) ||
+        (isEditor() && isImage() && maxBytes(10));
+      allow update: if (isEditor() && isImage() && maxBytes(10)) ||
+        (isReporter() && isFileOwner() && isImage() && maxBytes(10) && isAttributedToCaller());
+      allow delete: if isEditor() || (isReporter() && isFileOwner());
+    }
+
+    match /media/gallery/{allPaths=**} {
+      allow read: if true;
+      allow create: if (isReporter() && isImage() && maxBytes(10) && isAttributedToCaller()) ||
+        (isEditor() && isImage() && maxBytes(10));
+      allow update: if isEditor() ||
+        (isReporter() && isFileOwner() && isImage() && maxBytes(10) && isAttributedToCaller());
+      allow delete: if isEditor() || (isReporter() && isFileOwner());
+    }
+
+    match /media/thumbnails/{allPaths=**} {
+      allow read: if true;
+      allow create: if (isReporter() && isImage() && maxBytes(5) && isAttributedToCaller()) ||
+        (isEditor() && isImage() && maxBytes(5));
+      allow update: if isEditor() ||
+        (isReporter() && isFileOwner() && isImage() && maxBytes(5) && isAttributedToCaller());
+      allow delete: if isEditor() || (isReporter() && isFileOwner());
+    }
+
+    match /media/other/{allPaths=**} {
+      allow read: if true;
+      allow create, update: if isEditor() && isImage() && maxBytes(10);
+      allow delete: if isEditor();
+    }
+
+    // Dynamic 3-Tier Vigyapan / Classifieds (ownership-gated, supports image + MP4 video)
+    match /media/classifieds/{campaignId}/{fileName} {
+      allow read: if true;
+      allow create, update: if isActiveUser() &&
+        ((isImage() && maxBytes(8)) || (isVideoMp4() && maxBytes(50))) && (
+          isAdmin() ||
+          firestore.get(/databases/(default)/documents/vigyapan_campaigns/$(campaignId)).data.submittedByUid == request.auth.uid
+        );
+      allow delete: if isAdmin() || (
+        isActiveUser() &&
+        firestore.get(/databases/(default)/documents/vigyapan_campaigns/$(campaignId)).data.submittedByUid == request.auth.uid
+      );
+    }
+
+    match /media/business/{bizId}/{fileName} {
+      allow read: if true;
+      allow create, update: if isActiveUser() && isImage() && maxBytes(8) && (
+        isAdmin() ||
+        firestore.get(/databases/(default)/documents/business_profiles/$(bizId)).data.ownerUid == request.auth.uid
+      );
+      allow delete: if isAdmin() || (
+        isActiveUser() &&
+        firestore.get(/databases/(default)/documents/business_profiles/$(bizId)).data.ownerUid == request.auth.uid
+      );
+    }
+
+    match /media/courses/public/{courseId}/{fileName} {
+      allow read: if true;
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /media/courses/protected/{courseId}/{fileName} {
+      allow read: if isAdmin() || (
+        isActiveUser() &&
+        firestore.exists(/databases/(default)/documents/skill_enrollments/$(courseId + '_' + request.auth.uid))
+      );
+      allow create, update: if isAdmin() && ((isPdf() && maxBytes(25)) || (isVideoMp4() && maxBytes(150)));
+      allow delete: if isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. STRICTLY PRIVATE PATHS (NEVER publicly readable!)
+    // -------------------------------------------------------------------------
+    match /private/kyc/{userId}/{fileName} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow create: if isOwner(userId) && isActiveUser() && (isImage() || isPdf()) && maxBytes(5);
+      allow update, delete: if false; // Immutable verification submissions
+    }
+
+    match /private/resumes/{userId}/{fileName} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow create, update: if isOwner(userId) && isActiveUser() && isPdf() && maxBytes(5);
+      allow delete: if isOwner(userId) || isAdmin();
+    }
+
+    match /private/contracts/{contractId}/{fileName} {
+      allow read: if isAdmin() || (
+        isActiveUser() && (
+          firestore.get(/databases/(default)/documents/freelance_contracts/$(contractId)).data.clientUid == request.auth.uid ||
+          firestore.get(/databases/(default)/documents/freelance_contracts/$(contractId)).data.freelancerUid == request.auth.uid
+        )
+      );
+      allow create: if isActiveUser() && (isImage() || isPdf() || request.resource.contentType == 'text/plain') && maxBytes(15) && (
+        firestore.get(/databases/(default)/documents/freelance_contracts/$(contractId)).data.clientUid == request.auth.uid ||
+        firestore.get(/databases/(default)/documents/freelance_contracts/$(contractId)).data.freelancerUid == request.auth.uid
+      );
+      allow update, delete: if false;
+    }
+
+    match /private/invoices/{userId}/{fileName} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow write: if false; // Server/Admin SDK generated only
+    }
+
+    match /private/certificates/{userId}/{fileName} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow write: if false; // Server/Admin SDK generated only
+    }
+
+    // -------------------------------------------------------------------------
+    // 3. DEFAULT DENY ALL UNMATCHED PATHS
+    // -------------------------------------------------------------------------
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

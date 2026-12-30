@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+Sitemap: https://vartenora.news/sitemap.xml
+Sitemap: https://vartenora.news/news-sitemap.xml

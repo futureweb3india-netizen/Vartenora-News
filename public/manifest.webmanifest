@@ -1,0 +1,23 @@
+{
+  "name": "Vartenora News & Opportunity Ecosystem",
+  "short_name": "Vartenora",
+  "description": "National Digital Media, Freelance Employment, Local Business, Farmer Market & Opportunity Network",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#b91c1c",
+  "lang": "hi",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/vartenora-logo.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

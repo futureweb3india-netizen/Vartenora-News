@@ -1,0 +1,270 @@
+{
+  "entities": {
+    "PerformancePointRule": {
+      "title": "Performance Point Rule",
+      "description": "Configurable point rule for editorial, civic, freelance, franchise, and advertising activities.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]{3,128}$" },
+        "activity_type": { "type": "string", "minLength": 2, "maxLength": 128 },
+        "activity_category": {
+          "type": "string",
+          "enum": ["editorial", "civic_impact", "advertising", "franchise", "freelance", "community", "penalty"]
+        },
+        "points": { "type": "number" },
+        "maximum_daily_limit": { "type": "number" },
+        "maximum_monthly_limit": { "type": "number" },
+        "approval_required": { "type": "boolean" },
+        "active": { "type": "boolean" },
+        "effective_from": { "type": "string", "format": "date-time" },
+        "created_by": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]{3,128}$" },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "activity_type", "activity_category", "points",
+        "maximum_daily_limit", "maximum_monthly_limit", "approval_required",
+        "active", "effective_from", "created_by", "created_at"
+      ]
+    },
+    "PerformancePointTransaction": {
+      "title": "Performance Point Transaction",
+      "description": "Immutable, duplicate-protected ledger entry recording awarded or reversed points.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]{3,128}$" },
+        "user_id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]{3,128}$" },
+        "activity_id": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "activity_type": { "type": "string", "minLength": 2, "maxLength": 128 },
+        "points_awarded": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected", "reversed"] },
+        "verification_status": { "type": "string", "enum": ["unverified", "pending_review", "verified", "flagged"] },
+        "approved_by": { "type": "string" },
+        "transaction_reference": { "type": "string", "minLength": 6, "maxLength": 160, "pattern": "^[a-zA-Z0-9_:.-]{6,160}$" },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "user_id", "activity_id", "activity_type", "points_awarded",
+        "status", "verification_status", "transaction_reference", "created_at"
+      ]
+    },
+    "UserPerformanceSummary": {
+      "title": "User Performance Summary",
+      "description": "Materialized 1:1 rollup per user (doc ID equals users/{uid}).",
+      "type": "object",
+      "properties": {
+        "user_id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]{3,128}$" },
+        "total_lifetime_points": { "type": "number" },
+        "current_month_points": { "type": "number" },
+        "previous_month_points": { "type": "number" },
+        "current_rank": { "type": "number" },
+        "last_calculated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "user_id", "total_lifetime_points", "current_month_points",
+        "previous_month_points", "last_calculated_at"
+      ]
+    },
+    "TrustScoreRecord": {
+      "title": "Trust Score Record",
+      "description": "Current weighted 0-100 Trust Score per user (doc ID equals users/{uid}).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]{3,128}$" },
+        "user_id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]{3,128}$" },
+        "accuracy_score": { "type": "number" },
+        "source_quality_score": { "type": "number" },
+        "editorial_compliance_score": { "type": "number" },
+        "responsibility_score": { "type": "number" },
+        "grievance_resolution_score": { "type": "number" },
+        "correction_transparency_score": { "type": "number" },
+        "total_trust_score": { "type": "number" },
+        "calculated_at": { "type": "string", "format": "date-time" },
+        "reviewed_by": { "type": "string" }
+      },
+      "required": [
+        "id", "user_id", "accuracy_score", "source_quality_score",
+        "editorial_compliance_score", "responsibility_score",
+        "grievance_resolution_score", "correction_transparency_score",
+        "total_trust_score", "calculated_at"
+      ]
+    },
+    "TrustScoreHistory": {
+      "title": "Trust Score History",
+      "description": "Immutable chronological record of trust score transitions.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]{3,128}$" },
+        "user_id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]{3,128}$" },
+        "previous_score": { "type": "number" },
+        "new_score": { "type": "number" },
+        "reason": { "type": "string", "minLength": 3, "maxLength": 500 },
+        "evidence_reference": { "type": "string", "maxLength": 1500 },
+        "reviewer_id": { "type": "string" },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "user_id", "previous_score", "new_score", "reason", "created_at"]
+    },
+    "LeaderboardPeriod": {
+      "title": "Leaderboard Period",
+      "description": "Monthly, quarterly, or annual leaderboard window controlling snapshot lifecycle.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]{3,128}$" },
+        "period_type": { "type": "string", "enum": ["monthly", "quarterly", "annual"] },
+        "start_date": { "type": "string", "format": "date-time" },
+        "end_date": { "type": "string", "format": "date-time" },
+        "status": { "type": "string", "enum": ["open", "closed", "published", "archived"] },
+        "published_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "period_type", "start_date", "end_date", "status"]
+    },
+    "LeaderboardEntry": {
+      "title": "Leaderboard Entry",
+      "description": "Historical ranked snapshot row per period, role category, and geographic scope.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]{3,128}$" },
+        "leaderboard_period_id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]{3,128}$" },
+        "user_id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]{3,128}$" },
+        "role_category": {
+          "type": "string",
+          "enum": ["all", "franchise", "reporter", "correspondent", "freelancer", "advertising"]
+        },
+        "geographical_level": {
+          "type": "string",
+          "enum": ["national", "state", "district", "block", "village"]
+        },
+        "geographical_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "total_points": { "type": "number" },
+        "trust_score": { "type": "number" },
+        "rank": { "type": "number" },
+        "eligible": { "type": "boolean" },
+        "calculated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "leaderboard_period_id", "user_id", "role_category",
+        "geographical_level", "geographical_id", "total_points",
+        "trust_score", "rank", "eligible", "calculated_at"
+      ]
+    },
+    "RewardDefinition": {
+      "title": "Reward Definition",
+      "description": "Catalog definition of monthly recognition and reward tiers.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]{3,128}$" },
+        "reward_name": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "reward_type": {
+          "type": "string",
+          "enum": ["cash_stipend", "ad_credit", "verified_badge", "certificate", "homepage_spotlight", "trophy"]
+        },
+        "reward_description": { "type": "string", "maxLength": 2000 },
+        "eligibility_rules": { "type": "object" },
+        "active": { "type": "boolean" }
+      },
+      "required": ["id", "reward_name", "reward_type", "reward_description", "eligibility_rules", "active"]
+    },
+    "RewardAllocation": {
+      "title": "Reward Allocation",
+      "description": "Allocation record linking a user, reward definition, and finalized period.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]{3,128}$" },
+        "user_id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]{3,128}$" },
+        "reward_id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]{3,128}$" },
+        "leaderboard_period_id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]{3,128}$" },
+        "status": { "type": "string", "enum": ["pending", "approved", "awarded", "on_hold", "rejected"] },
+        "approved_by": { "type": "string" },
+        "awarded_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "user_id", "reward_id", "leaderboard_period_id", "status"]
+    },
+    "PerformanceDispute": {
+      "title": "Performance Dispute",
+      "description": "Contributor dispute raised against a point transaction for admin/editor review.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]{3,128}$" },
+        "user_id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]{3,128}$" },
+        "transaction_id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]{3,128}$" },
+        "dispute_reason": { "type": "string", "minLength": 5, "maxLength": 2000 },
+        "evidence": { "type": "string", "maxLength": 1500 },
+        "status": { "type": "string", "enum": ["open", "under_review", "resolved_approved", "resolved_rejected", "withdrawn"] },
+        "resolution": { "type": "string", "maxLength": 2000 },
+        "reviewed_by": { "type": "string" },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "user_id", "transaction_id", "dispute_reason", "status", "created_at"]
+    },
+    "PerformanceAuditLog": {
+      "title": "Performance Audit Log",
+      "description": "Strictly immutable audit trail for all performance, trust, reward, and migration actions.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]{3,128}$" },
+        "actor_id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]{3,128}$" },
+        "action": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "affected_user_id": { "type": "string" },
+        "reference_id": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "old_value": { "type": "object" },
+        "new_value": { "type": "object" },
+        "timestamp": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actor_id", "action", "reference_id", "timestamp"]
+    }
+  },
+  "firestore": {
+    "/performance_point_rules/{ruleId}": {
+      "schema": { "$ref": "PerformancePointRule" },
+      "description": "Admin-managed scoring rules with daily/monthly caps and effective dates."
+    },
+    "/performance_point_transactions/{txId}": {
+      "schema": { "$ref": "PerformancePointTransaction" },
+      "description": "Append-only ledger of awarded/reversed points guarded against duplicates."
+    },
+    "/performance_tx_locks/{lockKey}": {
+      "schema": "object",
+      "description": "Unique idempotency lock documents preventing duplicate transaction_reference entries."
+    },
+    "/user_performance_summaries/{userId}": {
+      "schema": { "$ref": "UserPerformanceSummary" },
+      "description": "Transactional 1:1 rollup summary per /users/{userId}."
+    },
+    "/trust_score_records/{userId}": {
+      "schema": { "$ref": "TrustScoreRecord" },
+      "description": "Current 0-100 weighted Trust Score per /users/{userId}."
+    },
+    "/trust_score_history/{historyId}": {
+      "schema": { "$ref": "TrustScoreHistory" },
+      "description": "Immutable trust score change history."
+    },
+    "/leaderboard_periods/{periodId}": {
+      "schema": { "$ref": "LeaderboardPeriod" },
+      "description": "Monthly, quarterly, and annual leaderboard periods."
+    },
+    "/leaderboard_entries/{entryId}": {
+      "schema": { "$ref": "LeaderboardEntry" },
+      "description": "Historical leaderboard snapshot rows keyed deterministically by period, geo, role, and user."
+    },
+    "/reward_definitions/{rewardId}": {
+      "schema": { "$ref": "RewardDefinition" },
+      "description": "Configurable reward and recognition definitions."
+    },
+    "/reward_allocations/{allocationId}": {
+      "schema": { "$ref": "RewardAllocation" },
+      "description": "Approved and awarded user reward allocations per period."
+    },
+    "/performance_disputes/{disputeId}": {
+      "schema": { "$ref": "PerformanceDispute" },
+      "description": "User disputes against point transactions."
+    },
+    "/performance_audit_logs/{logId}": {
+      "schema": { "$ref": "PerformanceAuditLog" },
+      "description": "Immutable financial and performance audit trail."
+    },
+    "/performance_migrations/{migrationId}": {
+      "schema": "object",
+      "description": "Tracks applied additive migrations and rollback metadata."
+    }
+  }
+}

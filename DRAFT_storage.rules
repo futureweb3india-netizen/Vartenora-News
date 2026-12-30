@@ -1,0 +1,169 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    // =========================================================================
+    // DRAFT_storage.rules — VARTENORA INTEGRATED NETWORK (PHASE 2 LOCAL DRAFT)
+    // =========================================================================
+    // DO NOT DEPLOY LIVE WITHOUT EMULATOR SUITE PASS + EXPLICIT USER APPROVAL.
+    // Original production `storage.rules` remains completely untouched.
+    // =========================================================================
+
+    function isAuthenticated() {
+      return request.auth != null && request.auth.uid != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function userDocExists() {
+      return isAuthenticated() &&
+        firestore.exists(/databases/(default)/documents/users/$(request.auth.uid));
+    }
+
+    function getUserData() {
+      return firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isActiveUser() {
+      return isAuthenticated() && userDocExists() && getUserData().status == 'active';
+    }
+
+    function isAdmin() {
+      return isActiveUser() && getUserData().role in ['admin', 'super_admin'];
+    }
+
+    function isReporter() {
+      return isActiveUser() && getUserData().role in ['reporter', 'correspondent', 'editor', 'admin', 'super_admin'];
+    }
+
+    function isImage() {
+      return request.resource.contentType.matches('image/(jpeg|jpg|png|webp)');
+    }
+
+    function isPdf() {
+      return request.resource.contentType == 'application/pdf';
+    }
+
+    function isVideoMp4() {
+      return request.resource.contentType == 'video/mp4';
+    }
+
+    function maxBytes(mb) {
+      return request.resource.size > 0 && request.resource.size <= mb * 1024 * 1024;
+    }
+
+    // -------------------------------------------------------------------------
+    // PUBLIC MEDIA PATHS (strict MIME + size + UID scoping; NO SVG/HTML/JS!)
+    // -------------------------------------------------------------------------
+    match /media/profiles/{userId}/{fileName} {
+      allow read: if true;
+      allow create, update: if isOwner(userId) && isActiveUser() && isImage() && maxBytes(5);
+      allow delete: if isOwner(userId) || isAdmin();
+    }
+
+    match /media/news/{articleId}/{fileName} {
+      allow read: if true;
+      allow create, update: if isReporter() && isImage() && maxBytes(10);
+      allow delete: if isAdmin();
+    }
+
+    match /media/gallery/{fileName} {
+      allow read: if true;
+      allow create, update: if isReporter() && isImage() && maxBytes(10);
+      allow delete: if isAdmin();
+    }
+
+    match /media/thumbnails/{fileName} {
+      allow read: if true;
+      allow create, update: if isReporter() && isImage() && maxBytes(5);
+      allow delete: if isAdmin();
+    }
+
+    match /media/classifieds/{campaignId}/{fileName} {
+      allow read: if true;
+      allow create, update: if isActiveUser() &&
+        ((isImage() && maxBytes(8)) || (isVideoMp4() && maxBytes(50))) && (
+          isAdmin() ||
+          firestore.get(/databases/(default)/documents/vigyapan_campaigns/$(campaignId)).data.submittedByUid == request.auth.uid
+        );
+      allow delete: if isAdmin() || (
+        isActiveUser() &&
+        firestore.get(/databases/(default)/documents/vigyapan_campaigns/$(campaignId)).data.submittedByUid == request.auth.uid
+      );
+    }
+
+    match /media/business/{bizId}/{fileName} {
+      allow read: if true;
+      allow create, update: if isActiveUser() && isImage() && maxBytes(8) && (
+        isAdmin() ||
+        firestore.get(/databases/(default)/documents/business_profiles/$(bizId)).data.ownerUid == request.auth.uid
+      );
+      allow delete: if isAdmin() || (
+        isActiveUser() &&
+        firestore.get(/databases/(default)/documents/business_profiles/$(bizId)).data.ownerUid == request.auth.uid
+      );
+    }
+
+    match /media/courses/public/{courseId}/{fileName} {
+      allow read: if true;
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /media/courses/protected/{courseId}/{fileName} {
+      allow read: if isAdmin() || (
+        isActiveUser() &&
+        firestore.exists(/databases/(default)/documents/skill_enrollments/$(courseId + '_' + request.auth.uid))
+      );
+      allow create, update: if isAdmin() && ((isPdf() && maxBytes(25)) || (isVideoMp4() && maxBytes(150)));
+      allow delete: if isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // STRICTLY PRIVATE PATHS (NEVER publicly readable!)
+    // -------------------------------------------------------------------------
+    match /private/kyc/{userId}/{fileName} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow create: if isOwner(userId) && isActiveUser() && (isImage() || isPdf()) && maxBytes(5);
+      allow update, delete: if false; // Immutable verification submissions
+    }
+
+    match /private/resumes/{userId}/{fileName} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow create, update: if isOwner(userId) && isActiveUser() && isPdf() && maxBytes(5);
+      allow delete: if isOwner(userId) || isAdmin();
+    }
+
+    match /private/contracts/{contractId}/{fileName} {
+      allow read: if isAdmin() || (
+        isActiveUser() && (
+          firestore.get(/databases/(default)/documents/freelance_contracts/$(contractId)).data.clientUid == request.auth.uid ||
+          firestore.get(/databases/(default)/documents/freelance_contracts/$(contractId)).data.freelancerUid == request.auth.uid
+        )
+      );
+      allow create: if isActiveUser() && (isImage() || isPdf() || request.resource.contentType == 'text/plain') && maxBytes(15) && (
+        firestore.get(/databases/(default)/documents/freelance_contracts/$(contractId)).data.clientUid == request.auth.uid ||
+        firestore.get(/databases/(default)/documents/freelance_contracts/$(contractId)).data.freelancerUid == request.auth.uid
+      );
+      allow update, delete: if false;
+    }
+
+    match /private/invoices/{userId}/{fileName} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow write: if false; // Server/Admin SDK generated only
+    }
+
+    match /private/certificates/{userId}/{fileName} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow write: if false; // Server/Admin SDK generated only
+    }
+
+    // -------------------------------------------------------------------------
+    // DEFAULT DENY ALL UNMATCHED PATHS
+    // -------------------------------------------------------------------------
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

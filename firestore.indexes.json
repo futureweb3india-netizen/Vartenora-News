@@ -1,0 +1,192 @@
+{
+  "indexes": [
+    {
+      "collectionGroup": "performance_point_rules",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "active", "order": "ASCENDING" },
+        { "fieldPath": "activity_category", "order": "ASCENDING" },
+        { "fieldPath": "effective_from", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "performance_point_rules",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "activity_type", "order": "ASCENDING" },
+        { "fieldPath": "active", "order": "ASCENDING" },
+        { "fieldPath": "effective_from", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "performance_point_transactions",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "user_id", "order": "ASCENDING" },
+        { "fieldPath": "status", "order": "ASCENDING" },
+        { "fieldPath": "created_at", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "performance_point_transactions",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "user_id", "order": "ASCENDING" },
+        { "fieldPath": "activity_type", "order": "ASCENDING" },
+        { "fieldPath": "created_at", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "performance_point_transactions",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "status", "order": "ASCENDING" },
+        { "fieldPath": "verification_status", "order": "ASCENDING" },
+        { "fieldPath": "created_at", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "performance_point_transactions",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "transaction_reference", "order": "ASCENDING" },
+        { "fieldPath": "created_at", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "user_performance_summaries",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "current_month_points", "order": "DESCENDING" },
+        { "fieldPath": "last_calculated_at", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "user_performance_summaries",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "total_lifetime_points", "order": "DESCENDING" },
+        { "fieldPath": "current_rank", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "trust_score_records",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "total_trust_score", "order": "DESCENDING" },
+        { "fieldPath": "calculated_at", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "trust_score_history",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "user_id", "order": "ASCENDING" },
+        { "fieldPath": "created_at", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "leaderboard_periods",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "period_type", "order": "ASCENDING" },
+        { "fieldPath": "status", "order": "ASCENDING" },
+        { "fieldPath": "start_date", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "leaderboard_entries",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "leaderboard_period_id", "order": "ASCENDING" },
+        { "fieldPath": "geographical_level", "order": "ASCENDING" },
+        { "fieldPath": "geographical_id", "order": "ASCENDING" },
+        { "fieldPath": "role_category", "order": "ASCENDING" },
+        { "fieldPath": "eligible", "order": "ASCENDING" },
+        { "fieldPath": "rank", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "leaderboard_entries",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "user_id", "order": "ASCENDING" },
+        { "fieldPath": "leaderboard_period_id", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "reward_definitions",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "active", "order": "ASCENDING" },
+        { "fieldPath": "reward_type", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "reward_allocations",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "leaderboard_period_id", "order": "ASCENDING" },
+        { "fieldPath": "status", "order": "ASCENDING" },
+        { "fieldPath": "awarded_at", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "reward_allocations",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "user_id", "order": "ASCENDING" },
+        { "fieldPath": "leaderboard_period_id", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "performance_disputes",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "status", "order": "ASCENDING" },
+        { "fieldPath": "created_at", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "performance_disputes",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "user_id", "order": "ASCENDING" },
+        { "fieldPath": "created_at", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "performance_disputes",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "transaction_id", "order": "ASCENDING" },
+        { "fieldPath": "status", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "performance_audit_logs",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "affected_user_id", "order": "ASCENDING" },
+        { "fieldPath": "timestamp", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "performance_audit_logs",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "actor_id", "order": "ASCENDING" },
+        { "fieldPath": "timestamp", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "performance_audit_logs",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "action", "order": "ASCENDING" },
+        { "fieldPath": "timestamp", "order": "DESCENDING" }
+      ]
+    }
+  ],
+  "fieldOverrides": []
+}
