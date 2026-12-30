@@ -364,28 +364,40 @@ export function updateOwnProfile(
     profile.name = patch.name.trim();
   }
   if (patch.bio !== undefined) {
-    if (patch.bio !== null && (typeof patch.bio !== 'string' || patch.bio.length > 1000)) {
+    if (patch.bio === null) {
+      profile.bio = null;
+    } else if (typeof patch.bio === 'string' && patch.bio.length <= 1000) {
+      profile.bio = patch.bio;
+    } else {
       throw new Error('INVALID_BIO: Bio must be <= 1000 characters.');
     }
-    profile.bio = patch.bio;
   }
   if (patch.designation !== undefined) {
-    if (patch.designation !== null && (typeof patch.designation !== 'string' || patch.designation.length > 120)) {
+    if (patch.designation === null) {
+      profile.designation = null;
+    } else if (typeof patch.designation === 'string' && patch.designation.length <= 120) {
+      profile.designation = patch.designation;
+    } else {
       throw new Error('INVALID_DESIGNATION: Designation must be <= 120 characters.');
     }
-    profile.designation = patch.designation;
   }
   if (patch.phone !== undefined) {
-    if (patch.phone !== null && (typeof patch.phone !== 'string' || !/^[+\d\s-]{6,20}$/.test(patch.phone))) {
+    if (patch.phone === null) {
+      profile.phone = null;
+    } else if (typeof patch.phone === 'string' && /^[+\d\s-]{6,20}$/.test(patch.phone)) {
+      profile.phone = patch.phone;
+    } else {
       throw new Error('INVALID_PHONE: Invalid phone format.');
     }
-    profile.phone = patch.phone;
   }
   if (patch.photoURL !== undefined) {
-    if (patch.photoURL !== null && (typeof patch.photoURL !== 'string' || !/^https?:\/\//.test(patch.photoURL))) {
+    if (patch.photoURL === null) {
+      profile.photoURL = null;
+    } else if (typeof patch.photoURL === 'string' && /^https?:\/\//.test(patch.photoURL)) {
+      profile.photoURL = patch.photoURL;
+    } else {
       throw new Error('INVALID_PHOTO_URL: Photo URL must use http/https.');
     }
-    profile.photoURL = patch.photoURL;
   }
   if (patch.preferredLanguage !== undefined) {
     if (typeof patch.preferredLanguage !== 'string' || patch.preferredLanguage.length > 10) {

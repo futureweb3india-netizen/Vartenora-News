@@ -723,7 +723,14 @@ const getParamString = (val: string | string[] | undefined): string =>
 async function startServer() {
   const app = express();
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '100kb' }));
+  const defaultJsonParser = express.json({ limit: '100kb' });
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    if (req.path === '/api/newsroom/transcribe') {
+      next();
+      return;
+    }
+    defaultJsonParser(req, res, next);
+  });
 
   // Health check
   app.get('/api/health', (_req, res) => {
@@ -2678,7 +2685,7 @@ async function startServer() {
     const actor = req.actor!;
     const headerName = sanitizeText(req.header('x-actor-name'), 120);
     const bodyName = sanitizeText((req.body as Record<string, unknown> | undefined)?.displayName, 120);
-    const profileName = authzState.profiles[actor.uid]?.displayName;
+    const profileName = authzState.profiles[actor.uid]?.name;
     return {
       uid: actor.uid,
       role: actor.role,
@@ -2698,14 +2705,14 @@ async function startServer() {
     if (!token.startsWith('vpt.')) {
       const verifiedFirebase = await verifyFirebaseIdToken(token);
       if (verifiedFirebase && verifiedFirebase.status === 'active') {
-        const profileName = authzState.profiles[verifiedFirebase.uid]?.displayName;
+        const profileName = authzState.profiles[verifiedFirebase.uid]?.name;
         return { uid: verifiedFirebase.uid, role: verifiedFirebase.role, displayName: profileName || undefined };
       }
       return null;
     }
     const verified = verifyPreviewToken(token);
     if (verified && (!IS_PROD || process.env.ALLOW_PREVIEW_AUTH === 'true')) {
-      const profileName = authzState.profiles[verified.uid]?.displayName;
+      const profileName = authzState.profiles[verified.uid]?.name;
       return { uid: verified.uid, role: verified.role, displayName: profileName || undefined };
     }
     return null;
@@ -4006,10 +4013,13 @@ async function startServer() {
 
   app.post(
     '/api/newsroom/transcribe',
-    express.json({ limit: '22mb' }),
     requireAuth,
-    async (req: AuthedRequest, res: Response) => {
+    (req: AuthedRequest, res: Response, next: NextFunction) => {
       if (!requireNewsroomStaff(req, res)) return;
+      next();
+    },
+    express.json({ limit: '22mb' }),
+    async (req: AuthedRequest, res: Response) => {
       try {
         const modeRaw = String(req.body?.mode || 'audio');
         const mode = (['audio', 'video', 'interview'].includes(modeRaw) ? modeRaw : 'audio') as
@@ -4395,6 +4405,30 @@ async function startServer() {
   // Unknown API route returns JSON 404 (never falls through to SPA HTML)
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'API_NOT_FOUND' });
+  });
+
+  // Return clean JSON errors for malformed JSON or oversized payloads on /api/*
+  app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+    if (!req.path.startsWith('/api')) {
+      next(err);
+      return;
+    }
+    const e = err as { type?: string; status?: number; message?: string };
+    if (e?.type === 'entity.too.large' || e?.status === 413) {
+      res.status(413).json({
+        error: 'PAYLOAD_TOO_LARGE',
+        message: 'अपलोड की गई फ़ाइल या अनुरोध बहुत बड़ा है। कृपया छोटी फ़ाइल चुनें।',
+      });
+      return;
+    }
+    if (e?.type === 'entity.parse.failed' || e instanceof SyntaxError) {
+      res.status(400).json({
+        error: 'INVALID_JSON_PAYLOAD',
+        message: 'अनुरोध का JSON प्रारूप अमान्य है।',
+      });
+      return;
+    }
+    next(err);
   });
 
   // Serve bundled dist/ when available to prevent Vite dev-mode 67+ module bursts
