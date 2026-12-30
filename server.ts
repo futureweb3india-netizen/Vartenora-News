@@ -10,7 +10,6 @@ import express, { Request, Response, NextFunction } from 'express';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createServer as createViteServer } from 'vite';
 import { verifyFirebaseIdToken } from './server/firebaseAuthMiddleware';
 import {
   approveRoleAssignment,
@@ -723,6 +722,7 @@ const getParamString = (val: string | string[] | undefined): string =>
 async function startServer() {
   const app = express();
   app.disable('x-powered-by');
+  app.set('trust proxy', 1);
   const defaultJsonParser = express.json({ limit: '100kb' });
   app.use((req: Request, res: Response, next: NextFunction) => {
     if (req.path === '/api/newsroom/transcribe') {
@@ -4440,6 +4440,7 @@ async function startServer() {
     IS_PROD || (process.env.FORCE_VITE_DEV !== 'true' && fs.existsSync(distIndexPath));
 
   if (!useBundledDist) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
@@ -4451,6 +4452,10 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
+    if (!fs.existsSync(distIndexPath)) {
+      console.error('Missing dist/index.html. Run "npm run build" before starting in production.');
+      process.exit(1);
+    }
     app.use(
       '/assets',
       express.static(path.join(distDir, 'assets'), {
@@ -4470,9 +4475,17 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`Vartenora News Server running on http://0.0.0.0:${PORT} (${IS_PROD ? 'prod' : 'dev'})`);
   });
+
+  const shutdown = (signal: string) => {
+    console.log(`Received ${signal}, shutting down gracefully...`);
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 5000).unref();
+  };
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
 }
 
 startServer().catch((err) => {
